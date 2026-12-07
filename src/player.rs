@@ -368,10 +368,34 @@ fn bytes_to_samples(bytes: &[u8]) -> Vec<i16> {
         .collect()
 }
 
+/// Prefer the FFmpeg shipped beside the player, with its private libraries.
+/// This keeps playback working when the system's FFmpeg dependencies drift.
+fn ffmpeg_command() -> FfmpegCommand {
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+
+    if let Some(dir) = bundled {
+        let executable = dir.join("ffmpeg");
+        let library_dir = dir.join("lib");
+        if executable.is_file() && library_dir.is_dir() {
+            let mut command = FfmpegCommand::new(executable);
+            let current = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+            let paths = std::iter::once(library_dir).chain(std::env::split_paths(&current));
+            if let Ok(paths) = std::env::join_paths(paths) {
+                command.env("LD_LIBRARY_PATH", paths);
+            }
+            return command;
+        }
+    }
+
+    FfmpegCommand::new("ffmpeg")
+}
+
 fn decode_with_ffmpeg(input: &[u8]) -> anyhow::Result<Vec<i16>> {
     let input = input.to_vec();
 
-    let mut child = FfmpegCommand::new("ffmpeg")
+    let mut child = ffmpeg_command()
         .args([
             "-i", "pipe:0", "-f", "s16le", "-ar", "44100", "-ac", "2", "pipe:1",
         ])
@@ -398,7 +422,7 @@ fn decode_with_ffmpeg(input: &[u8]) -> anyhow::Result<Vec<i16>> {
 }
 
 fn decode_with_ffmpeg_url(url: &str) -> anyhow::Result<Vec<i16>> {
-    let output = std::process::Command::new("ffmpeg")
+    let output = ffmpeg_command()
         .args([
             "-i", url, "-f", "s16le", "-ar", "44100", "-ac", "2", "pipe:1",
         ])
